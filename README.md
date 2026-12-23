@@ -27,4 +27,4 @@ No Autentique, cadastre o endereço `URL_PUBLICA/avisos/assinatura` para os even
 
 `src/ciclo.js` reúne as regras do contrato; `src/motor.js`, o preenchimento do Word; `src/assinatura/`, um arquivo por serviço de assinatura; `src/agenda.js`, as rotinas automáticas; `src/prazos.js`, o cálculo dos prazos; `public/`, as telas.
 
-Este repositório não deve conter dados de clientes, senhas nem o texto da minuta, que é carregado pela tela Modelos.
+Este repositório não deve conter dados de clientes, senhas nem o texto legível da minuta. O arquivo `demonstracao/modelo.cifrado` guarda o modelo cifrado (AES-256-GCM), e a chave fica apenas na hospedagem.

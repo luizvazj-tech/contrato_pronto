@@ -12,7 +12,7 @@ export const config = {
   assinatura: e.ASSINATURA || 'simulada',
   autentique: { token: e.AUTENTIQUE_TOKEN, segredo: e.AUTENTIQUE_SEGREDO_WEBHOOK, teste: e.AUTENTIQUE_TESTE === '1', url: e.AUTENTIQUE_URL || 'https://api.autentique.com.br/v2/graphql' },
   smtp: e.SMTP_URL, remetente: e.EMAIL_REMETENTE,
-  modeloInicial: e.MODELO_INICIAL,
+  modeloInicial: e.MODELO_INICIAL, modeloChave: e.MODELO_CHAVE,
   demonstracao: e.DEMONSTRACAO === '1'
 };
 export function conferirConfig() {

@@ -5,6 +5,7 @@ COPY package*.json ./
 RUN npm ci --omit=dev
 COPY src ./src
 COPY public ./public
+COPY demonstracao ./demonstracao
 ENV NODE_ENV=production PORT=3000 DADOS_DIR=/dados CONFIAR_PROXY=1 TZ=America/Sao_Paulo
 VOLUME /dados
 EXPOSE 3000

@@ -14,6 +14,7 @@ import { paraPdf } from './pdf.js';
 import { provedor } from './assinatura/index.js';
 import { agir } from './assinatura/simulada.js';
 import { correioAtivo } from './correio.js';
+import { decifrar } from './pacote-cifrado.js';
 import { semear } from './demonstracao.js';
 import { iniciarAgenda } from './agenda.js';
 import { Aviso, comTrava, emailOk, hoje } from './util.js';
@@ -161,7 +162,7 @@ app.use((e, _q, res, _s) => {
 
 export async function iniciar() {
   conferirConfig(); await A.primeiroUsuario();
-  if (config.modeloInicial && !B.modelos().length) { await M.importarPacote(fs.readFileSync(config.modeloInicial, 'utf8')); console.log('Modelo inicial carregado.'); }
+  if (config.modeloInicial && !B.modelos().length) { await M.importarPacote(config.modeloChave ? decifrar(fs.readFileSync(config.modeloInicial), config.modeloChave) : fs.readFileSync(config.modeloInicial, 'utf8')); console.log('Modelo inicial carregado.'); }
   if (config.demonstracao) semear();
   const s = await new Promise(r => { const x = app.listen(config.porta, () => r(x)); });
   console.log(`Contratos Mallora em ${config.url}. Assinatura: ${provedor.nome}. Correio: ${correioAtivo ? 'ativo' : 'não configurado'}.`);
