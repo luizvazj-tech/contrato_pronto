@@ -1,0 +1,20 @@
+{
+  "name": "contratos-mallora",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/servidor.js",
+    "test": "node --disable-warning=ExperimentalWarning --test testes/*.test.js"
+  },
+  "dependencies": {
+    "@xmldom/xmldom": "^0.9.12",
+    "express": "^5.3.0",
+    "jszip": "^3.10.2",
+    "nodemailer": "^11.1.0",
+    "pdf-lib": "^1.17.1"
+  }
+}

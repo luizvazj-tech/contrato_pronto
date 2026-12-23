@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import './apoio.js';
+const M = await import('../src/motor.js'), U = await import('../src/util.js'), { acumular } = await import('../src/ipca.js');
+test('valores por extenso', () => { for (const [n, t] of [[180, 'cento e oitenta reais'], [1, 'um real'], [1100, 'mil e cem reais'], [2350.5, 'dois mil trezentos e cinquenta reais e cinquenta centavos'], [0.01, 'um centavo'], [100, 'cem reais'], [1000000, 'um milhão de reais']]) assert.equal(M.extenso(n), t); assert.equal(M.lerMoeda('1.234,56'), 1234.56); });
+test('datas, CPF e CNPJ', () => { assert.equal(U.somaAnos('2028-02-29', 1), '2029-02-28'); assert.equal(U.somaUteis('2026-12-24', 1), '2026-12-28'); assert.equal(U.dia('2026-12-24T01:30:00Z'), '2026-12-23'); assert.ok(U.cnpjOk('12.ABC.345/01DE-35')); assert.ok(!U.cnpjOk('11.111.111/1111-11')); assert.ok(!U.cpfOk('529.982.247-26')); assert.ok(!U.dataValida('2026-02-30')); });
+test('IPCA acumulado é composto, não somado', () => { assert.equal(acumular([1, 1].map(valor => ({ valor }))), 2.01); assert.equal(acumular([0.33, 0.33, 0.70, 0.88, 0.67, 0.58, 0.16, 0.07, -0.32, 0.82, 0.14, 0.36].map(valor => ({ valor }))), 4.82); });
+test('Autentique: envio, consulta, recusa de aviso falso', async () => {
+  const pedidos = []; let assinado = false;
+  const s = http.createServer((q, r) => { let b = Buffer.alloc(0); q.on('data', d => b = Buffer.concat([b, d])); q.on('end', () => { if (q.url === '/doc.pdf') return r.end('%PDF-assinado'); const t = b.toString(); pedidos.push({ t, auth: q.headers.authorization }); r.setHeader('Content-Type', 'application/json');
+    const f = v => v ? { created_at: '2026-12-23T12:00:00Z' } : null;
+    r.end(JSON.stringify(t.includes('falhar') ? { errors: [{ message: 'token inválido' }] } : { data: t.includes('createDocument') ? { createDocument: { id: 'a1b2c3d4-0000-4000-8000-000000000001' } } : t.includes('deleteDocument') ? { deleteDocument: true } : { document: { id: 'x', files: { signed: `http://localhost:${s.address().port}/doc.pdf` }, signatures: [{ name: 'Dono', action: null }, { email: 'a@b.example', action: { name: 'SIGN' }, signed: f(true) }, { email: 'c@d.example', action: { name: 'SIGN' }, signed: f(assinado) }] } } })); }); });
+  await new Promise(r => s.listen(0, r));
+  const { config } = await import('../src/config.js'); Object.assign(config.autentique, { token: 'T', segredo: 'S', teste: true, url: `http://localhost:${s.address().port}/g` });
+  const A = await import('../src/assinatura/autentique.js');
+  const { externo } = await A.enviar({ titulo: 'Contrato', pdf: Buffer.from('%PDF-x'), mensagem: '', signatarios: [{ papel: 'Contratante', email: 'a@b.example', cpf: '529.982.247-25' }, { papel: 'Testemunha', email: 'c@d.example' }] });
+  assert.match(pedidos[0].t, /sandbox: true/); assert.match(pedidos[0].t, /"cpf":"52998224725"/); assert.match(pedidos[0].t, /SIGN_AS_A_WITNESS/); assert.equal(pedidos[0].auth, 'Bearer T');
+  assert.equal((await A.consultar(externo)).status, 'pendente'); assinado = true; const c = await A.consultar(externo); assert.equal(c.status, 'assinado'); assert.equal((await c.baixar()).toString(), '%PDF-assinado'); await A.cancelar(externo);
+  await assert.rejects(A.enviar({ titulo: 'falhar', pdf: Buffer.from(''), signatarios: [] }), /token inválido/); await assert.rejects(async () => A.consultar('x") { }'), /inválida/);
+  const corpo = Buffer.from(JSON.stringify({ event: { data: { object: 'document', id: externo } } })), mac = crypto.createHmac('sha256', 'S').update(corpo).digest('hex'), req = m => ({ body: corpo, get: () => m });
+  assert.equal(A.lerAviso(req(mac)), externo); assert.equal(A.lerAviso(req('00')), null); assert.equal(A.lerAviso(req(undefined)), null); s.closeAllConnections(); s.close();
+});
