@@ -221,7 +221,7 @@ async function render() {
   try {
     const s = await api('/inicio'); if (eu !== vez) return; S = s;
     document.querySelector('nav').hidden = $('sair').hidden = false; document.querySelector('[data-so]').hidden = !aprovador();
-    $('faixa').replaceChildren(...(S.assinatura.real ? [] : [h('p', { class: 'faixa', style: 'max-width:none;margin:0' }, S.assinatura.nome === 'Simulação' ? 'Ambiente de demonstração. As assinaturas são simuladas e não têm valor jurídico.' : 'Serviço de assinatura em modo de teste. Os documentos não têm valor jurídico.')]));
+    $('faixa').replaceChildren(...(S.assinatura.real ? [] : [h('p', { class: 'faixa', style: 'max-width:none;margin:0' }, S.demonstracao ? 'Demonstração. Assinaturas sem valor jurídico. Não insira dados reais: tudo é apagado periodicamente.' : S.assinatura.nome === 'Simulação' ? 'Ambiente de demonstração. As assinaturas são simuladas e não têm valor jurídico.' : 'Serviço de assinatura em modo de teste. Os documentos não têm valor jurídico.')]));
     document.querySelectorAll('nav a').forEach(a => a.hash === '#' + (/^[ca]-/.test(r) ? 'contratos' : r) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
     if (r.startsWith('c-')) { const c = await api('/contratos/' + r.slice(2)); if (eu !== vez) return; (['minuta', 'conferencia'].includes(c.status) ? telaMinuta : c.status === 'cliente' ? telaCliente : telaContrato)(c); }
     else if (r.startsWith('a-')) { const a = await api('/aditivos/' + r.slice(2)); if (eu === vez) telaAditivo(a); }

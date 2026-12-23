@@ -14,6 +14,7 @@ import { paraPdf } from './pdf.js';
 import { provedor } from './assinatura/index.js';
 import { agir } from './assinatura/simulada.js';
 import { correioAtivo } from './correio.js';
+import { semear } from './demonstracao.js';
 import { iniciarAgenda } from './agenda.js';
 import { Aviso, comTrava, emailOk, hoje } from './util.js';
 
@@ -56,7 +57,7 @@ const so = A.exigirAprovador, quem = req => req.usuario.nome;
 
 const resumo = c => { const px = prazosDe(c).find(x => !x.feito); return { id: c.id, numero: c.numero, nome: C.nomeDe(c), cnpj: c.valores.cnpj, modelo: c.modeloNome, status: c.status, criadoEm: c.criadoEm, mensal: c.mensalidades ? C.totalMensal(c) : null, prazo: px && { data: px.data, vencido: px.vencido }, erroEnvio: !!c.erroEnvio, aditivos: B.aditivosDe(c.id).map(a => ({ id: a.id, numero: a.numero, status: a.status })) }; };
 const modeloBreve = m => ({ id: m.id, familia: m.familia, nome: m.nome, versao: m.versao, nota: m.nota, regras: m.regras, campos: m.campos.map(k => ({ ...k, cliente: C.doCliente(k) })), observacoes: m.marcas.filter(x => x.acao === 'remover').map(({ texto, antes, depois }) => ({ texto, antes, depois })) });
-api.get('/inicio', (req, res) => res.json({ usuario: req.usuario, hoje: hoje(), assinatura: { nome: provedor.nome, real: provedor.real }, correioAtivo, contratos: B.contratos().map(resumo), modelos: M.ultimos().map(modeloBreve), tipos: Object.entries(C.TIPOS).map(([id, t]) => ({ id, nome: t.nome })) }));
+api.get('/inicio', (req, res) => res.json({ usuario: req.usuario, hoje: hoje(), assinatura: { nome: provedor.nome, real: provedor.real }, demonstracao: config.demonstracao, correioAtivo, contratos: B.contratos().map(resumo), modelos: M.ultimos().map(modeloBreve), tipos: Object.entries(C.TIPOS).map(([id, t]) => ({ id, nome: t.nome })) }));
 
 // ---------- contratos ----------
 const breve = e => e && { id: e.id, revisao: e.revisao, criada: e.criada, status: e.status, provedor: e.provedor, sha: e.sha_assinado || e.sha_pdf, assinado: !!e.sha_assinado, assinaturas: JSON.parse(e.assinaturas || 'null') || JSON.parse(e.signatarios).map(({ nome, email }) => ({ nome, email })), simulada: e.provedor === 'Simulação' && e.status === 'enviada' ? e.externo : undefined };
@@ -161,6 +162,7 @@ app.use((e, _q, res, _s) => {
 export async function iniciar() {
   conferirConfig(); await A.primeiroUsuario();
   if (config.modeloInicial && !B.modelos().length) { await M.importarPacote(fs.readFileSync(config.modeloInicial, 'utf8')); console.log('Modelo inicial carregado.'); }
+  if (config.demonstracao) semear();
   const s = await new Promise(r => { const x = app.listen(config.porta, () => r(x)); });
   console.log(`Contratos Mallora em ${config.url}. Assinatura: ${provedor.nome}. Correio: ${correioAtivo ? 'ativo' : 'não configurado'}.`);
   return s;
