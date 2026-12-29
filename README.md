@@ -1,12 +1,12 @@
 # Contratos Mallora
 
-Sistema que conduz o contrato do pedido de dados ao arquivamento: formulário do cliente, geração a partir do modelo em Word, conferência e aprovação, numeração, envio para assinatura eletrônica, guarda da via assinada, aditivos, reajustes e prazos.
+Sistema que conduz o contrato do pedido de dados ao arquivamento: formulário do cliente, geração a partir do modelo em Word, conferência e aprovação, numeração, envio para assinatura eletrônica, guarda da via assinada, aditivos, distratos, reajustes e prazos.
 
 ## Como funciona
 
 A equipe cria a minuta e envia o formulário ao cliente, ou preenche os dados ela mesma. O contrato aguarda a aprovação de quem tem o perfil de aprovador. Só na aprovação ele recebe número, é congelado em Word e PDF e segue para assinatura. Assinado por todos, o PDF é baixado, arquivado com código de integridade e o contrato passa a constar em vigor, com os prazos calculados.
 
-Regras que o sistema garante: número nunca reutilizado; documento emitido nunca alterado (nova revisão mantém o número); nova versão do modelo não atinge contratos já emitidos; após a assinatura, somente aditivo; reajuste só depois de 12 meses; dados do cliente só eliminados depois de entregue a cópia.
+Regras que o sistema garante: número nunca reutilizado; documento emitido nunca alterado (nova revisão mantém o número); nova versão do modelo não atinge contratos já emitidos; após a assinatura, somente aditivo ou distrato; reajuste só depois de 12 meses; dados do cliente só eliminados depois de entregue a cópia.
 
 ## Uso local
 
@@ -28,3 +28,5 @@ No Autentique, cadastre o endereço `URL_PUBLICA/avisos/assinatura` para os even
 `src/ciclo.js` reúne as regras do contrato; `src/motor.js`, o preenchimento do Word; `src/assinatura/`, um arquivo por serviço de assinatura; `src/agenda.js`, as rotinas automáticas; `src/prazos.js`, o cálculo dos prazos; `public/`, as telas.
 
 Este repositório não deve conter dados de clientes, senhas nem o texto legível da minuta. O arquivo `demonstracao/modelo.cifrado` guarda o modelo cifrado (AES-256-GCM), e a chave fica apenas na hospedagem.
+
+Aditivos e distratos podem ser vinculados a um contrato do sistema ou avulsos. A redação deles vem do pacote de modelo (chave `textos`) e é editada na tela Modelos. Todo documento gerado leva a marca d'água da Mallora no rodapé (`src/marca.js`).

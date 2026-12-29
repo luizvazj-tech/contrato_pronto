@@ -1,5 +1,6 @@
 // Motor de documentos: lê o .docx do modelo, localiza os campos e gera o documento preenchido.
 import JSZip from 'jszip';
+import { marcar } from './marca.js';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -179,6 +180,7 @@ async function gerarDocx(bytesModelo, partes, titulo) {
     const x = s.serializeToString(d);
     z.file(n, x.startsWith('<?xml') ? x : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + x);
   }
+  await marcar(z);
   const nucleo = z.file('docProps/core.xml');
   if (nucleo) z.file('docProps/core.xml', (await nucleo.async('string')).replace(/<dc:title>[^<]*<\/dc:title>/, () => `<dc:title>${esc(titulo)}</dc:title>`));
   return z.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });

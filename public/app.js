@@ -1,5 +1,6 @@
 import { $, api, avisar, br, btn, campoForm, falha, h, moeda, ocupado, pintar, quando, tela } from './comum.js';
-const ESTADOS = { minuta: 'Minuta', cliente: 'Aguardando o cliente', conferencia: 'Aguardando sua aprovação', aprovado: 'Aprovado, não enviado', assinatura: 'Em assinatura', recusado: 'Assinatura recusada', vigor: 'Em vigor', assinado: 'Assinado', aviso: 'Em aviso prévio', encerrado: 'Encerrado', cancelado: 'Cancelado' };
+const ESTADOS = { minuta: 'Minuta', cliente: 'Aguardando o cliente', conferencia: 'Aguardando sua aprovação', aprovado: 'Aprovado, não enviado', assinatura: 'Em assinatura', recusado: 'Assinatura recusada', vigor: 'Em vigor', assinado: 'Assinado', aviso: 'Em aviso prévio', distratado: 'Distratado, em encerramento', encerrado: 'Encerrado', cancelado: 'Cancelado' };
+const CLASSE = { aditivo: { nome: 'Aditivo', plural: 'Aditivos' }, distrato: { nome: 'Distrato', plural: 'Distratos' } };
 let S = {}; const aprovador = () => S.usuario?.papel === 'aprovador';
 const par = (...t) => h('p', {}, ...t), estado = s => h('span', { class: 'st ' + s }, ESTADOS[s]);
 const cab = (titulo, sub, ...acoes) => h('div', { class: 'cab' }, h('div', {}, h('h1', {}, titulo), sub && h('p', { class: 'sub' }, sub)), h('div', { class: 'acoes' }, acoes));
@@ -122,13 +123,14 @@ function telaContrato(c) {
   const v = c.congelados || {}, vivo = c.status === 'vigor';
   pintar(cab(c.numero || c.nome, c.numero && c.nome, acoesDocumento(c, 'contrato'),
       vivo && aprovador() && btn('Registrar aviso prévio', async () => { const r = await dialogo({ titulo: 'Registrar aviso prévio', ok: 'Registrar', corpo: [par(`O prazo de ${c.regras?.avisoDias || 30} dias conta do recebimento do e-mail. O sistema calcula a Data do Cancelamento e os prazos de entrega e eliminação dos dados.`), h('label', {}, 'Quem denunciou o contrato', h('select', { name: 'por', id: 'd-por' }, h('option', {}, 'Contratante'), h('option', {}, 'Contratada'))), campo('Data do recebimento do aviso', 'data', { type: 'date', value: S.hoje, max: S.hoje, req: true })] }); if (!r) return; await api(`/contratos/${c.id}/aviso`, 'POST', r); await recarregar(); }),
-      vivo && btn('Novo aditivo', async () => { const r = await dialogo({ titulo: `Aditivo a ${c.numero}`, ok: 'Criar minuta', corpo: h('label', {}, 'Finalidade', h('select', { name: 'tipo', id: 'd-tipo' }, S.tipos.map(t => h('option', { value: t.id }, t.nome)))) }); if (!r) return; location.hash = 'a-' + (await api(`/contratos/${c.id}/aditivos`, 'POST', r)).id; }, 'pri'),
-      c.status === 'aviso' && aprovador() && [btn('Retirar aviso prévio', async () => { if (!await dialogo({ titulo: 'Retirar o aviso prévio?', corpo: par('O contrato volta a constar em vigor. Use somente se as partes concordaram por escrito com a continuidade.'), ok: 'Retirar' })) return; await api(`/contratos/${c.id}/aviso`, 'DELETE'); await recarregar(); }), btn('Encerrar contrato', async () => { await api(`/contratos/${c.id}/encerrar`, 'POST'); await recarregar(); }, 'pri')]),
+      ['vigor', 'aviso'].includes(c.status) && !c.termos.some(t => t.classe === 'distrato' && t.status !== 'cancelado') && btn('Novo distrato', () => novoTermo('distrato', c)),
+      vivo && btn('Novo aditivo', () => novoTermo('aditivo', c), 'pri'),
+      aprovador() && ['aviso', 'distratado'].includes(c.status) && [c.status === 'aviso' && btn('Retirar aviso prévio', async () => { if (!await dialogo({ titulo: 'Retirar o aviso prévio?', corpo: par('O contrato volta a constar em vigor. Use somente se as partes concordaram por escrito com a continuidade.'), ok: 'Retirar' })) return; await api(`/contratos/${c.id}/aviso`, 'DELETE'); await recarregar(); }), btn('Encerrar contrato', async () => { await api(`/contratos/${c.id}/encerrar`, 'POST'); await recarregar(); }, 'pri')]),
     avisoErro(c),
     h('dl', { class: 'fatos' }, [['Situação', estado(c.status)], ['CNPJ', v.cnpj], ['Assinatura', c.assinadoEm ? br(c.assinadoEm) : 'Pendente'], ['Mensalidade', c.mensalidades ? moeda(c.total) : v.mensalidade && 'R$ ' + v.mensalidade], ['Vencimento', v.diaVenc && 'Dia ' + v.diaVenc], ['Modelo', `${c.modeloNome}, versão ${c.modeloVersao}`]].filter(x => x[1]).map(([a, b]) => h('div', {}, h('dt', {}, a), h('dd', {}, b)))),
     h('div', { class: 'duas' }, h('div', {}, blocoAssinaturas(c), c.prazos.length > 0 && h('section', {}, h('h2', {}, 'Prazos'), linhasPrazo(c.prazos.map(x => ({ ...x, contrato: c.id })))),
-      (vivo || c.aditivos.length > 0) && h('section', {}, h('h2', {}, 'Aditivos'), h('ul', { class: 'linhas' }, c.aditivos.map(a => h('li', {}, h('div', {}, h('a', { href: '#a-' + a.id }, a.numero || 'Minuta de aditivo'), h('small', {}, a.nome)), estado(a.status))), !c.aditivos.length && h('li', {}, 'Nenhum aditivo.'))),
-      ['vigor', 'aviso'].includes(c.status) && h('section', {}, h('h2', {}, 'Comunicações'), par('E-mail do contratante: ', c.contato || v.emailContratante), btn('Alterar e-mail', async () => { const r = await dialogo({ titulo: 'Novo e-mail do contratante', corpo: [par('Use quando o contratante informar a mudança de contato.'), campo('E-mail', 'email', { type: 'email', req: true })] }); if (!r) return; await api(`/contratos/${c.id}/contato`, 'POST', r); await recarregar(); }, 'link')),
+      (vivo || c.termos.length > 0) && h('section', {}, h('h2', {}, 'Aditivos e distrato'), h('ul', { class: 'linhas' }, c.termos.map(a => h('li', {}, h('div', {}, h('a', { href: '#a-' + a.id }, a.numero || `Minuta de ${a.classe}`), a.nome !== CLASSE[a.classe].nome && h('small', {}, a.nome)), estado(a.status))), !c.termos.length && h('li', {}, 'Nenhum aditivo ou distrato.'))),
+      ['vigor', 'aviso', 'distratado'].includes(c.status) && h('section', {}, h('h2', {}, 'Comunicações'), par('E-mail do contratante: ', c.contato || v.emailContratante), btn('Alterar e-mail', async () => { const r = await dialogo({ titulo: 'Novo e-mail do contratante', corpo: [par('Use quando o contratante informar a mudança de contato.'), campo('E-mail', 'email', { type: 'email', req: true })] }); if (!r) return; await api(`/contratos/${c.id}/contato`, 'POST', r); await recarregar(); }, 'link')),
       blocoArquivo(c), historico(c)), c.emissoes.length > 0 && docDe(c)));
 }
 
@@ -149,29 +151,60 @@ async function telaPrazos() {
     h('small', {}, 'Dias úteis descontam sábados, domingos e feriados nacionais fixos. Feriados locais e móveis não são descontados, de modo que a data indicada nunca é posterior à correta.'));
 }
 
-// ---------- aditivos ----------
-function telaAditivo(a) {
-  const voltar = h('p', { class: 'sub' }, h('a', { href: '#c-' + a.contrato.id }, `Voltar a ${a.contrato.numero}, ${a.contrato.nome}`));
-  if (a.status !== 'minuta') { pintar(cab(a.numero, a.nome, acoesDocumento(a, 'aditivo')), voltar, avisoErro(a), par(estado(a.status), a.assinadoEm && ` em ${br(a.assinadoEm)}`), h('div', { class: 'duas' }, h('div', {}, blocoAssinaturas(a), blocoArquivo(a), historico(a)), a.emissoes.length > 0 && docDe(a))); return; }
-  let versao = a.atualizadoEm, manual = a.textoManual; const v = a.valores, area = h('textarea', { id: 'f-texto', rows: 18, 'aria-label': 'Texto do aditivo', value: a.texto }), nota = h('small'), pend = h('p', { class: 'sub' });
+// ---------- aditivos e distratos ----------
+async function novoTermo(classe, contrato) {
+  const N = CLASSE[classe], tipos = S.tipos.filter(t => t.classe === classe), aceitos = classe === 'distrato' ? ['vigor', 'aviso'] : ['vigor'];
+  const opcoes = contrato ? [contrato] : S.contratos.filter(c => aceitos.includes(c.status)), avulso = h('option', { value: '' }, 'Avulso, sem contrato no sistema');
+  const vinc = h('select', { name: 'contratoId', id: 'd-contratoId' }, !contrato && avulso, opcoes.map(c => h('option', { value: c.id }, `${c.numero}, ${c.nome}`)));
+  const fim = h('select', { name: 'tipo', id: 'd-tipo' }), ajusta = () => fim.replaceChildren(...tipos.filter(t => vinc.value || t.avulso).map(t => h('option', { value: t.id }, t.nome)));
+  vinc.addEventListener('change', ajusta); ajusta();
+  const r = await dialogo({ titulo: contrato ? `${N.nome} do contrato ${contrato.numero}` : `Novo ${classe}`, ok: 'Criar minuta', corpo: [!contrato && h('label', {}, 'Contrato', vinc, h('small', {}, 'Vinculado, usa os dados do contrato e atualiza o seu controle. Avulso, serve a contratos que não estão no sistema.')), contrato && classe === 'distrato' && par('Os dados das partes vêm do contrato. O contrato só passa a constar como distratado depois de assinado o distrato.'), tipos.length > 1 && h('label', {}, 'Finalidade', fim)] });
+  if (!r) return; location.hash = 'a-' + (await api('/termos', 'POST', { tipo: r.tipo || tipos[0].id, contratoId: contrato ? contrato.id : r.contratoId || null })).id;
+}
+const filtroT = { aditivo: '', distrato: '' };
+async function telaTermos(classe) {
+  const eu = vez, l = (await api('/termos')).filter(t => t.classe === classe); if (eu !== vez) return;
+  const N = CLASSE[classe], corpo = h('tbody'), pinta = () => {
+    const q = filtroT[classe].toLowerCase(), v = l.filter(t => !q || [t.numero, t.nome, t.finalidade, t.contrato?.numero, t.objeto].join(' ').toLowerCase().includes(q));
+    corpo.replaceChildren(...v.map(t => h('tr', { data: { ir: '1' }, onclick: e => { if (!e.target.closest('a')) location.hash = 'a-' + t.id; } }, h('td', {}, h('a', { href: '#a-' + t.id }, t.numero || 'Sem número')), h('td', {}, t.nome), h('td', {}, t.contrato ? h('a', { href: '#c-' + t.contrato.id }, t.contrato.numero) : ['Avulso', t.objeto && h('small', {}, t.objeto)]),
+      h('td', { data: { l: classe === 'distrato' ? 'Término' : 'Finalidade' } }, classe === 'distrato' ? br(t.dataFim) : t.finalidade), h('td', {}, estado(t.status)))));
+    if (!v.length) corpo.append(h('tr', {}, h('td', { colspan: 5, class: 'vago' }, l.length ? `Nenhum ${classe} corresponde à busca.` : `Ainda não há ${N.plural.toLowerCase()}. Use "Novo ${classe}" para iniciar o primeiro.`)));
+  };
+  pintar(cab(N.plural, 'Vinculados a um contrato do sistema ou avulsos.', btn(`Novo ${classe}`, () => novoTermo(classe), 'pri')),
+    h('div', { class: 'filtros' }, h('input', { id: 'busca', type: 'search', placeholder: 'Buscar por número, parte ou contrato', 'aria-label': 'Buscar', value: filtroT[classe], oninput: e => { filtroT[classe] = e.target.value; pinta(); } })),
+    h('table', { class: 'lista' }, h('thead', {}, h('tr', {}, ['Número', 'Outra parte', 'Contrato', classe === 'distrato' ? 'Término' : 'Finalidade', 'Situação'].map(t => h('th', {}, t)))), corpo));
+  pinta();
+}
+function telaTermo(a) {
+  const classe = a.classe, sub = a.nome === CLASSE[classe].nome ? a.parte : `${a.nome}. ${a.parte}`;
+  const voltar = h('p', { class: 'sub' }, a.contrato ? h('a', { href: '#c-' + a.contrato.id }, `Vinculado ao contrato ${a.contrato.numero}, ${a.contrato.nome}`) : `${CLASSE[classe].nome} avulso, sem contrato no sistema.`);
+  if (a.status !== 'minuta') { pintar(cab(a.numero, sub, acoesDocumento(a, classe)), voltar, avisoErro(a), par(estado(a.status), a.assinadoEm && ` em ${br(a.assinadoEm)}`), h('div', { class: 'duas' }, h('div', {}, blocoAssinaturas(a), blocoArquivo(a), historico(a)), a.emissoes.length > 0 && docDe(a))); return; }
+  let versao = a.atualizadoEm, manual = a.textoManual; const v = a.valores, area = h('textarea', { id: 'f-texto', rows: 18, 'aria-label': `Texto do ${classe}`, value: a.texto }), nota = h('small'), pend = h('p', { class: 'sub' });
   const doc = lado(`/api/documentos/${a.id}/previa`, btn('Atualizar o documento', async () => { await g.enviar(); doc.atualizar(); }, 'link'));
-  const sinc = p => { nota.textContent = manual ? 'Texto alterado à mão. Mudanças nos campos acima já não modificam o texto.' : 'O texto acompanha os campos acima e pode ser editado livremente.'; refaz.hidden = !manual; if (p) pend.textContent = p.length ? p.map(x => x.texto).join('; ') + '.' : 'Sem pendências. O aditivo pode ser aprovado.'; };
-  const g = gravador(() => api('/aditivos/' + a.id, 'PUT', { valores: v, textoManual: manual, texto: manual ? area.value : null }), r => { versao = r.atualizadoEm; if (!manual) area.value = r.texto; sinc(r.pendencias); });
+  const sinc = p => { nota.textContent = manual ? 'Texto alterado à mão. Mudanças nos campos acima já não modificam o texto.' : 'O texto acompanha os campos acima e pode ser editado livremente.'; refaz.hidden = !manual; if (p) pend.textContent = p.length ? p.map(x => x.texto).join('; ') + '.' : `Sem pendências. O ${classe} pode ser aprovado.`; };
+  const g = gravador(() => api('/termos/' + a.id, 'PUT', { valores: v, textoManual: manual, texto: manual ? area.value : null }), r => { versao = r.atualizadoEm; if (!manual) area.value = r.texto; sinc(r.pendencias); });
   const refaz = btn('Refazer o texto pelos campos', () => { manual = false; g.tocou(); return g.enviar(); }, 'link');
   area.addEventListener('input', () => { manual = true; sinc(); g.tocou(); });
-  pintar(cab(a.numero ? `Alterar ${a.numero}` : 'Minuta de aditivo', a.nome, g.salvo, a.numero ? aprovador() && cancelarBtn(a, 'aditivo') : btn('Excluir', async () => { if (!await dialogo({ titulo: 'Excluir esta minuta de aditivo?', corpo: par('Ela será apagada em definitivo.'), ok: 'Excluir' })) return; g.largar(); editor = null; await api('/aditivos/' + a.id, 'DELETE'); location.hash = 'c-' + a.contrato.id; }),
-      aprovador() && btn('Aprovar e enviar para assinatura', async () => { await g.enviar(); doc.atualizar(); if (!await dialogo({ titulo: 'Aprovar o aditivo?', ok: 'Aprovar e enviar', corpo: [par('O aditivo recebe número próprio, vinculado ao contrato, e segue por e-mail aos signatários.'), manual && a.aplica && h('p', { class: 'erro' }, 'O texto foi editado à mão. Confirme se valores e datas coincidem com os campos, pois são estes que atualizam o controle da mensalidade.')] })) return; const r = await api(`/aditivos/${a.id}/aprovar`, 'POST', { versao }); avisar(r.erroEnvio ? 'O aditivo foi aprovado, mas o envio falhou.' : 'Aditivo aprovado e enviado para assinatura.'); await recarregar(); }, 'pri')), voltar, pend,
-    h('div', { class: 'duas' }, h('div', {}, h('fieldset', {}, h('legend', {}, 'Condições'), a.campos.map(k => campoForm({ ...k, tipo: k.tipo || 'texto' }, v[k.id], '', (id, x) => { v[id] = x; g.tocou(); }))), h('h2', {}, 'Texto do aditivo'), nota, area, refaz, historico(a)), doc.el));
+  const ids = a.contrato ? [] : a.campos.filter(k => /^(parte|papel|contrato)/.test(k.id)), form = ks => ks.map(k => campoForm({ ...k, vazio: k.opcional || k.soCnpj || k.soSaldo, ajuda: k.ajuda || (k.soSaldo ? 'preencha somente se houver saldo' : null) }, v[k.id], '', (id, x) => { v[id] = x; g.tocou(); }));
+  const aviso = classe === 'distrato' ? a.contrato ? 'O distrato recebe número próprio e segue por e-mail aos signatários. Quando todos assinarem, o contrato passa a constar como distratado e começam os prazos de entrega e eliminação dos dados.' : 'O distrato recebe número próprio e segue por e-mail aos signatários.' : `O aditivo recebe número próprio${a.contrato ? ', vinculado ao contrato,' : ''} e segue por e-mail aos signatários.`;
+  pintar(cab(a.numero ? `Alterar ${a.numero}` : `Minuta de ${classe}`, sub, g.salvo, a.numero ? aprovador() && cancelarBtn(a, classe) : btn('Excluir', async () => { if (!await dialogo({ titulo: `Excluir esta minuta de ${classe}?`, corpo: par('Ela será apagada em definitivo.'), ok: 'Excluir' })) return; g.largar(); editor = null; await api('/termos/' + a.id, 'DELETE'); location.hash = a.contrato ? 'c-' + a.contrato.id : classe + 's'; }),
+      aprovador() && btn('Aprovar e enviar para assinatura', async () => { await g.enviar(); doc.atualizar(); if (!await dialogo({ titulo: `Aprovar o ${classe}?`, ok: 'Aprovar e enviar', corpo: [par(aviso), manual && (a.aplica || (classe === 'distrato' && a.contrato)) && h('p', { class: 'erro' }, 'O texto foi editado à mão. Confirme se valores e datas coincidem com os campos, pois são estes que atualizam o controle do contrato.')] })) return; const r = await api(`/termos/${a.id}/aprovar`, 'POST', { versao }); avisar(r.erroEnvio ? `O ${classe} foi aprovado, mas o envio falhou.` : `${CLASSE[classe].nome} aprovado e enviado para assinatura.`); await recarregar(); }, 'pri')), voltar, pend,
+    h('div', { class: 'duas' }, h('div', {}, ids.length > 0 && h('fieldset', {}, h('legend', {}, 'Partes e contrato de origem'), form(ids)), h('fieldset', {}, h('legend', {}, 'Condições'), form(a.campos.filter(k => !ids.includes(k)))), h('h2', {}, `Texto do ${classe}`), nota, area, refaz, historico(a)), doc.el));
   sinc(a.pendencias);
+}
+function blocoTextos(textos) {
+  return h('section', {}, h('h2', {}, 'Textos dos aditivos e distratos'), par('Redação padrão das minutas. Os documentos já aprovados não mudam. As palavras entre chaves duplas são substituídas pelos dados preenchidos; o trecho entre {{se ...}} e {{fim}} só aparece quando aquele dado existe.'),
+    textos.map(t => { const area = h('textarea', { rows: 16, 'aria-label': t.nome, value: t.texto, readonly: !aprovador() });
+      return h('details', { style: 'margin:0' }, h('summary', {}, t.nome), h('small', { style: 'margin-bottom:8px;overflow-wrap:anywhere' }, 'Dados disponíveis: ' + t.variaveis.map(x => `{{${x}}}`).join(' ')), area, aprovador() && h('div', { class: 'op' }, btn('Salvar este texto', async () => { await api('/textos', 'PUT', { chave: t.chave, texto: area.value }); avisar('Texto salvo. Vale para as minutas ainda não aprovadas.'); }))); }));
 }
 
 // ---------- modelos ----------
 async function telaModelos() {
-  const f = new Map(); (await api('/modelos')).forEach(m => f.set(m.familia, [m, ...(f.get(m.familia) || [])]));
+  const f = new Map(), textos = await api('/textos'); (await api('/modelos')).forEach(m => f.set(m.familia, [m, ...(f.get(m.familia) || [])]));
   pintar(cab('Modelos', 'Cada nova versão vale para os contratos seguintes. Os já aprovados conservam o texto original.', aprovador() && btn('Enviar nova versão ou modelo', enviarModelo, 'pri')),
     !f.size && h('p', { class: 'vago' }, 'Nenhum modelo cadastrado. Envie o documento do Word ou o pacote de modelo inicial.'),
     [...f.values()].map(vs => h('section', {}, h('h2', {}, vs[0].nome), h('ul', { class: 'linhas' }, vs.map((x, i) => h('li', {}, h('div', {}, `Versão ${x.versao}` + (i ? '' : ', em uso'), h('small', {}, `${x.nota ? x.nota + ' ' : ''}${x.campos.length} campos. Contratos que a utilizam: ${x.uso}.`)), btn('Baixar original', () => baixar(`/modelos/${x.id}/original`))))),
-      vs[0].observacoes.length > 0 && h('div', { class: 'nota', style: 'margin-top:16px' }, par(h('b', {}, 'Observações de verificação jurídica na versão em uso')), par('Constam da minuta como lembretes internos e são retiradas do documento gerado.'), vs[0].observacoes.map(o => h('p', { class: 'trecho' }, '…' + o.antes.slice(-70), h('mark', {}, o.texto), o.depois.slice(0, 40)))))));
+      vs[0].observacoes.length > 0 && h('div', { class: 'nota', style: 'margin-top:16px' }, par(h('b', {}, 'Observações de verificação jurídica na versão em uso')), par('Constam da minuta como lembretes internos e são retiradas do documento gerado.'), vs[0].observacoes.map(o => h('p', { class: 'trecho' }, '…' + o.antes.slice(-70), h('mark', {}, o.texto), o.depois.slice(0, 40)))))), blocoTextos(textos));
 }
 async function enviarModelo() {
   const r = await dialogo({ titulo: 'Enviar modelo', ok: 'Ler arquivo', corpo: [h('label', {}, 'O arquivo é', h('select', { name: 'familia', id: 'd-familia' }, S.modelos.map(m => h('option', { value: m.familia }, `Nova versão de "${m.nome}"`)), h('option', { value: '' }, 'Um modelo novo'))), campo('Nome, se for modelo novo', 'nome'), campo('Documento do Word (.docx) ou pacote de modelo (.json)', 'arq', { type: 'file', accept: '.docx,.json', req: true }), campo('O que mudou', 'nota', { ajuda: 'Fica registrado junto da versão.' })] });
@@ -222,10 +255,10 @@ async function render() {
     const s = await api('/inicio'); if (eu !== vez) return; S = s;
     document.querySelector('nav').hidden = $('sair').hidden = false; document.querySelector('[data-so]').hidden = !aprovador();
     $('faixa').replaceChildren(...(S.assinatura.real ? [] : [h('p', { class: 'faixa', style: 'max-width:none;margin:0' }, S.demonstracao ? 'Demonstração. Assinaturas sem valor jurídico. Não insira dados reais: tudo é apagado periodicamente.' : S.assinatura.nome === 'Simulação' ? 'Ambiente de demonstração. As assinaturas são simuladas e não têm valor jurídico.' : 'Serviço de assinatura em modo de teste. Os documentos não têm valor jurídico.')]));
-    document.querySelectorAll('nav a').forEach(a => a.hash === '#' + (/^[ca]-/.test(r) ? 'contratos' : r) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+    document.querySelectorAll('nav a').forEach(a => a.hash === '#' + (r.startsWith('c-') ? 'contratos' : r) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
     if (r.startsWith('c-')) { const c = await api('/contratos/' + r.slice(2)); if (eu !== vez) return; (['minuta', 'conferencia'].includes(c.status) ? telaMinuta : c.status === 'cliente' ? telaCliente : telaContrato)(c); }
-    else if (r.startsWith('a-')) { const a = await api('/aditivos/' + r.slice(2)); if (eu === vez) telaAditivo(a); }
-    else await ({ prazos: telaPrazos, modelos: telaModelos, ajustes: telaAjustes }[r] || telaContratos)();
+    else if (r.startsWith('a-')) { const a = await api('/termos/' + r.slice(2)); if (eu !== vez) return; document.querySelector(`nav a[href="#${a.classe}s"]`).setAttribute('aria-current', 'page'); telaTermo(a); }
+    else await ({ aditivos: () => telaTermos('aditivo'), distratos: () => telaTermos('distrato'), prazos: telaPrazos, modelos: telaModelos, ajustes: telaAjustes }[r] || telaContratos)();
   } catch (e) { if (eu !== vez) return; if (e.status === 401) return telaEntrada(); falha(e); pintar(h('p', { class: 'vago' }, e.message)); }
 }
 $('sair').addEventListener('click', ocupado(async () => { await editor?.enviar(); await api('/sair', 'POST'); editor = null; telaEntrada(); }));

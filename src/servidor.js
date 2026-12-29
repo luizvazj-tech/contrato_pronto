@@ -8,6 +8,7 @@ import * as B from './banco.js';
 import * as C from './ciclo.js';
 import * as A from './acesso.js';
 import * as M from './modelos.js';
+import { CHAVES, conferirTexto, variaveisDe } from './termos.js';
 import { prazosDe } from './prazos.js';
 import { ipca12 } from './ipca.js';
 import { paraPdf } from './pdf.js';
@@ -56,9 +57,9 @@ api.use(A.exigirUsuario);
 api.use((req, res, s) => (/^\/modelos/.test(req.path) ? grande : json)(req, res, s));
 const so = A.exigirAprovador, quem = req => req.usuario.nome;
 
-const resumo = c => { const px = prazosDe(c).find(x => !x.feito); return { id: c.id, numero: c.numero, nome: C.nomeDe(c), cnpj: c.valores.cnpj, modelo: c.modeloNome, status: c.status, criadoEm: c.criadoEm, mensal: c.mensalidades ? C.totalMensal(c) : null, prazo: px && { data: px.data, vencido: px.vencido }, erroEnvio: !!c.erroEnvio, aditivos: B.aditivosDe(c.id).map(a => ({ id: a.id, numero: a.numero, status: a.status })) }; };
+const resumo = c => { const px = prazosDe(c).find(x => !x.feito); return { id: c.id, numero: c.numero, nome: C.nomeDe(c), cnpj: c.valores.cnpj, modelo: c.modeloNome, status: c.status, criadoEm: c.criadoEm, mensal: c.mensalidades ? C.totalMensal(c) : null, prazo: px && { data: px.data, vencido: px.vencido }, erroEnvio: !!c.erroEnvio, aditivos: B.termosDe(c.id).filter(a => a.classe === 'aditivo').map(a => ({ status: a.status })) }; };
 const modeloBreve = m => ({ id: m.id, familia: m.familia, nome: m.nome, versao: m.versao, nota: m.nota, regras: m.regras, campos: m.campos.map(k => ({ ...k, cliente: C.doCliente(k) })), observacoes: m.marcas.filter(x => x.acao === 'remover').map(({ texto, antes, depois }) => ({ texto, antes, depois })) });
-api.get('/inicio', (req, res) => res.json({ usuario: req.usuario, hoje: hoje(), assinatura: { nome: provedor.nome, real: provedor.real }, demonstracao: config.demonstracao, correioAtivo, contratos: B.contratos().map(resumo), modelos: M.ultimos().map(modeloBreve), tipos: Object.entries(C.TIPOS).map(([id, t]) => ({ id, nome: t.nome })) }));
+api.get('/inicio', (req, res) => res.json({ usuario: req.usuario, hoje: hoje(), assinatura: { nome: provedor.nome, real: provedor.real }, demonstracao: config.demonstracao, correioAtivo, contratos: B.contratos().map(resumo), modelos: M.ultimos().map(modeloBreve), tipos: Object.entries(C.TIPOS).map(([id, t]) => ({ id, nome: t.nome, classe: t.classe, avulso: !!t.avulso })) }));
 
 // ---------- contratos ----------
 const breve = e => e && { id: e.id, revisao: e.revisao, criada: e.criada, status: e.status, provedor: e.provedor, sha: e.sha_assinado || e.sha_pdf, assinado: !!e.sha_assinado, assinaturas: JSON.parse(e.assinaturas || 'null') || JSON.parse(e.signatarios).map(({ nome, email }) => ({ nome, email })), simulada: e.provedor === 'Simulação' && e.status === 'enviada' ? e.externo : undefined };
@@ -68,9 +69,9 @@ function verContrato(id) {
   const { token, ...resto } = c;
   return { ...resto, nome: C.nomeDe(c), link: c.status === 'cliente' ? `${config.url}/f/${token}` : null, modelo: modeloBreve(m), nova: nova && { id: nova.id, versao: nova.versao }, fixos: g.mallora || {}, testemunhasPadrao: { test1Email: g.test1Email, test2Email: g.test2Email },
     pendencias: ['minuta', 'conferencia', 'cliente'].includes(c.status) ? C.pendencias(c, m) : [], prazos: prazosDe(c), total: C.totalMensal(c), emissoes: B.emissoesDe(id).map(breve), historico: B.historico(id),
-    aditivos: B.aditivosDe(id).map(a => ({ id: a.id, numero: a.numero, status: a.status, nome: C.TIPOS[a.tipo].nome })) };
+    termos: B.termosDe(id).map(a => ({ id: a.id, classe: a.classe, numero: a.numero, status: a.status, nome: C.TIPOS[a.tipo].nome })) };
 }
-const rota = (metodo, url, ...f) => { const h = f.pop(); api[metodo](url, ...f, async (req, res) => { const id = req.params.id, chave = B.aditivo(id)?.contratoId || id; res.json(await comTrava(chave, () => h(req, id)) ?? {}); }); };
+const rota = (metodo, url, ...f) => { const h = f.pop(); api[metodo](url, ...f, async (req, res) => { const id = req.params.id, chave = B.termo(id)?.contratoId || id; res.json(await comTrava(chave, () => h(req, id)) ?? {}); }); };
 api.post('/contratos', (req, res) => res.json({ id: C.criar(req.body, quem(req)).id }));
 api.get('/contratos/:id', (req, res) => res.json(verContrato(req.params.id)));
 rota('put', '/contratos/:id', (req, id) => { const c = C.editar(id, req.body, quem(req)); return { atualizadoEm: c.atualizadoEm, pendencias: C.pendencias(c, B.modelo(c.modeloId)) }; });
@@ -85,21 +86,24 @@ rota('post', '/contratos/:id/aviso', so, (req, id) => C.avisoPrevio(id, req.body
 rota('delete', '/contratos/:id/aviso', so, (req, id) => C.retirarAviso(id, quem(req)));
 rota('post', '/contratos/:id/prazos/:prazo', (req, id) => C.prazoFeito(id, req.params.prazo, req.body.data, quem(req), prazosDe));
 rota('post', '/contratos/:id/encerrar', so, (req, id) => C.encerrar(id, quem(req), prazosDe));
-rota('post', '/contratos/:id/aditivos', (req, id) => ({ id: C.criarAditivo(id, req.body.tipo, quem(req)).id }));
 api.get('/ipca', async (_q, res) => res.json(await ipca12()));
 api.get('/prazos', (_q, res) => res.json(B.contratos().flatMap(c => prazosDe(c).filter(x => !x.feito).map(x => ({ ...x, contrato: c.id, numero: c.numero, nome: C.nomeDe(c) }))).sort((a, b) => a.data < b.data ? -1 : 1)));
 
-// ---------- aditivos ----------
-api.get('/aditivos/:id', (req, res) => {
-  const a = B.aditivo(req.params.id); if (!a) throw new Aviso('Aditivo não encontrado.', 404);
-  const c = B.contrato(a.contratoId);
-  res.json({ ...a, texto: C.textoAditivo(a, c), nome: C.TIPOS[a.tipo].nome, campos: C.TIPOS[a.tipo].campos, aplica: !!C.TIPOS[a.tipo].aplicar, contrato: { id: c.id, numero: c.numero, nome: C.nomeDe(c), status: c.status }, pendencias: a.status === 'minuta' ? C.pendenciasAditivo(a, c) : [], emissoes: B.emissoesDe(a.id).map(breve), historico: B.historico(a.id) });
+// ---------- aditivos e distratos ----------
+const contratoBreve = a => { const c = a.contratoId && B.contrato(a.contratoId); return c ? { id: c.id, numero: c.numero, nome: C.nomeDe(c), status: c.status } : null; };
+api.get('/termos', (_q, res) => res.json(B.termos().map(a => ({ id: a.id, classe: a.classe, numero: a.numero, status: a.status, finalidade: C.TIPOS[a.tipo].nome, nome: C.nomeTermo(a), objeto: a.valores.contratoObjeto, contrato: contratoBreve(a), criadoEm: a.criadoEm, assinadoEm: a.assinadoEm, dataFim: a.valores.dataFim }))));
+api.post('/termos', async (req, res) => res.json({ id: (await comTrava(req.body.contratoId || 'termos', () => C.criarTermo(req.body, quem(req)))).id }));
+api.get('/termos/:id', (req, res) => {
+  const a = B.termo(req.params.id); if (!a) throw new Aviso('Documento não encontrado.', 404);
+  res.json({ ...a, texto: a.status === 'minuta' ? C.textoTermo(a) : a.texto, nome: C.TIPOS[a.tipo].nome, parte: C.nomeTermo(a), campos: C.camposDe(a), aplica: !!C.TIPOS[a.tipo].aplicar, contrato: contratoBreve(a), pendencias: a.status === 'minuta' ? C.pendenciasTermo(a) : [], emissoes: B.emissoesDe(a.id).map(breve), historico: B.historico(a.id) });
 });
-rota('put', '/aditivos/:id', (req, id) => { const a = C.editarAditivo(id, req.body), c = B.contrato(a.contratoId); return { atualizadoEm: a.atualizadoEm, texto: C.textoAditivo(a, c), pendencias: C.pendenciasAditivo(a, c) }; });
-rota('delete', '/aditivos/:id', (_r, id) => C.excluirAditivo(id));
-rota('post', '/aditivos/:id/aprovar', so, (req, id) => C.aprovarAditivo(id, req.body.versao, quem(req)));
+rota('put', '/termos/:id', (req, id) => { const a = C.editarTermo(id, req.body); return { atualizadoEm: a.atualizadoEm, texto: C.textoTermo(a), pendencias: C.pendenciasTermo(a) }; });
+rota('delete', '/termos/:id', (_r, id) => C.excluirTermo(id));
+rota('post', '/termos/:id/aprovar', so, (req, id) => C.aprovarTermo(id, req.body.versao, quem(req)));
+api.get('/textos', (_q, res) => { const t = B.lerAjuste('textos'); res.json(CHAVES.map(k => ({ ...k, texto: t[k.chave] || '', variaveis: variaveisDe(k.chave) }))); });
+api.put('/textos', so, (req, res) => { const { chave, texto } = req.body; B.gravarAjuste('textos', { ...B.lerAjuste('textos'), [chave]: conferirTexto(chave, texto) }); res.json({}); });
 
-// ---------- providências comuns a contratos e aditivos ----------
+// ---------- providências comuns a contratos, aditivos e distratos ----------
 rota('post', '/documentos/:id/enviar', so, (req, id) => C.enviarAssinatura(id, quem(req)));
 rota('post', '/documentos/:id/alterar', so, (req, id) => C.alterar(id, quem(req)));
 rota('post', '/documentos/:id/cancelar', so, (req, id) => C.cancelar(id, req.body.motivo, quem(req)));
@@ -109,9 +113,9 @@ api.get('/documentos/:id/previa', async (req, res) => comoPdf(res).send(await pa
 api.get('/emissoes/:id/:tipo', (req, res) => {
   const e = B.um('SELECT * FROM emissoes WHERE id=?', req.params.id), t = { word: ['.docx', e?.sha_docx, 'docx'], pdf: ['.pdf', e?.sha_pdf, 'pdf'], assinado: ['-assinado.pdf', e?.sha_assinado, 'pdf'] }[req.params.tipo];
   if (!t?.[1]) throw new Aviso('Arquivo não encontrado.', 404);
-  const o = B.contrato(e.ref) || B.aditivo(e.ref), c = B.contrato(e.contrato);
+  const o = B.contrato(e.ref) || B.termo(e.ref), nome = o.classe ? C.nomeTermo(o) : C.nomeDe(o);
   if (t[2] === 'pdf') comoPdf(res); else res.type(t[2]);
-  res.set('Content-Disposition', `${req.query.baixar || t[2] === 'docx' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(`${o.numero.replace('/', '-')} ${C.nomeDe(c)}${req.params.tipo === 'assinado' ? ', assinado' : ''}.${t[2]}`)}`);
+  res.set('Content-Disposition', `${req.query.baixar || t[2] === 'docx' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(`${o.numero.replace('/', '-')} ${nome}${req.params.tipo === 'assinado' ? ', assinado' : ''}.${t[2]}`)}`);
   res.send(C.lerIntegro(`emissoes/${e.id}${t[0]}`, t[1]));
 });
 if (!provedor.real && provedor.nome === 'Simulação') api.post('/simulacao/:externo/:i/:acao', async (req, res) => {

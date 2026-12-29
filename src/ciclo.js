@@ -1,7 +1,7 @@
 // Ciclo do contrato: minuta, formulário do cliente, conferência, aprovação, assinatura, arquivamento, vigência e encerramento.
 import fs from 'node:fs';
 import * as Motor from './motor.js';
-import { TIPOS, linhasAditivo, totalMensal } from './aditivos.js';
+import { TIPOS, camposDe, exigido, linhasTermo, redigir, totalMensal } from './termos.js';
 import { carregar, ultimos } from './modelos.js';
 import { paraPdf } from './pdf.js';
 import { provedor } from './assinatura/index.js';
@@ -44,7 +44,8 @@ function erroDe(k, v) {
   if (k.tipo === 'cpf' && !cpfOk(v)) return 'o dígito verificador não confere.';
   if (k.tipo === 'dinheiro' && Motor.lerMoeda(v) === null) return 'informe um valor em reais.';
   if (k.tipo === 'data' && !dataValida(v)) return 'data inválida.';
-  if (k.id === 'emailContratante' && !emailOk(v)) return 'e-mail inválido.';
+  if (k.tipo === 'doc' && !cnpjOk(v) && !cpfOk(v)) return 'o dígito verificador não confere.';
+  if ((k.tipo === 'email' || k.id === 'emailContratante') && !emailOk(v)) return 'e-mail inválido.';
   if (k.id === 'diaVenc' && !(/^\d{1,2}$/.test(v) && +v >= 1 && +v <= 31)) return 'informe um dia de 1 a 31.';
   return '';
 }
@@ -66,7 +67,20 @@ function errosSignatarios(s) {
   if (new Set(e).size !== e.length) p.push({ texto: 'Cada signatário precisa de um e-mail próprio. Há endereço repetido.' });
   return p;
 }
-const signatariosAditivo = c => signatariosDe(c, c.congelados).filter(s => s.papel !== 'Testemunha');
+// Quem assina o aditivo ou distrato: as partes do contrato vinculado ou, no avulso, as informadas no próprio termo.
+function partesTermo(a, c) {
+  if (c) { const v = c.congelados; return { nome: v.razaoSocial, doc: v.cnpj, rep: v.repContratante, cpfRep: v.cpfRep, papel: 'CONTRATANTE', repMallora: v.repMallora, papelMallora: 'CONTRATADA' }; }
+  const v = a.valores, pf = cpfOk(v.parteDoc), g = B.lerAjuste('geral').mallora || {};
+  return { nome: v.parteNome, doc: v.parteDoc, pf, rep: v.parteRep, cpfRep: v.parteCpfRep, papel: v.papel === 'CONTRATANTE' ? 'CONTRATADA' : 'CONTRATANTE', repMallora: g.repMallora, papelMallora: v.papel || 'CONTRATADA' };
+}
+function signatariosTermo(a, c) {
+  if (c) return signatariosDe(c, c.congelados).filter(s => s.papel !== 'Testemunha');
+  const p = partesTermo(a, null), g = B.lerAjuste('geral'), nome = s => s[0] + s.slice(1).toLowerCase();
+  return [{ papel: nome(p.papel), nome: p.pf ? p.nome : p.rep, email: a.valores.parteEmail, cpf: p.pf ? p.doc : p.cpfRep }, { papel: nome(p.papelMallora), nome: p.repMallora, email: g.emailSignatario || g.mallora?.emailMallora }];
+}
+const contratoDe = a => a.contratoId ? B.contrato(a.contratoId) : null;
+export const nomeTermo = a => a.contratoId ? nomeDe(contratoDe(a)) : a.valores.parteNome || 'Outra parte a preencher';
+const NOME = { contrato: 'Contrato', aditivo: 'Aditivo', distrato: 'Distrato' };
 
 // ---------- minuta e formulário ----------
 export function criar({ modeloId, clienteNome, clienteEmail, valores, enviar }, u) {
@@ -137,12 +151,13 @@ async function montar(c, valores) {
   const { m, bytes, partes } = await carregar(c.modeloId), r = Motor.preencher(partes, m.marcas, m.campos, valores || valoresDe(c, m)), rotulo = c.numero ? `CONTRATO Nº ${c.numero}` : 'MINUTA, SEM NÚMERO';
   Motor.numerar(r.partes, rotulo); return Motor.gerarDocx(bytes, r.partes, rotulo);
 }
-export const textoAditivo = (a, c) => a.textoManual ? a.texto : TIPOS[a.tipo].texto(a.valores, c);
-async function montarAditivo(a, c) {
-  const { m, bytes, partes } = await carregar(c.modeloId), d = Motor.preencher(partes, m.marcas, m.campos, c.congelados);
-  Motor.corpoNovo(d.partes, linhasAditivo(a, c, textoAditivo(a, c))); return Motor.gerarDocx(bytes, d.partes, a.numero ? `Aditivo ${a.numero}` : 'Minuta de aditivo');
+export const textoTermo = (a, c = contratoDe(a)) => a.textoManual ? a.texto : redigir(a, c);
+async function montarTermo(a) { // o papel timbrado é o do modelo do contrato ou, no avulso, o do modelo em uso
+  const c = contratoDe(a), { m, bytes, partes } = await carregar(c ? c.modeloId : a.modeloId), v = c ? c.congelados : valoresDe({ valores: {} }, m);
+  const d = Motor.preencher(partes, m.marcas, m.campos, v);
+  Motor.corpoNovo(d.partes, linhasTermo(a, c, textoTermo(a, c), partesTermo(a, c))); return Motor.gerarDocx(bytes, d.partes, `${a.numero ? '' : 'Minuta de '}${NOME[a.classe]}${a.numero ? ' ' + a.numero : ''}`);
 }
-export async function previa(ref) { const a = B.aditivo(ref); if (a) return montarAditivo(a, B.contrato(a.contratoId)); const c = B.contrato(ref); if (!c) throw new Aviso('Contrato não encontrado.', 404); return montar(c, c.congelados && !['minuta', 'cliente', 'conferencia'].includes(c.status) ? c.congelados : null); }
+export async function previa(ref) { const a = B.termo(ref); if (a) return montarTermo(a); const c = B.contrato(ref); if (!c) throw new Aviso('Contrato não encontrado.', 404); return montar(c, c.congelados && !['minuta', 'cliente', 'conferencia'].includes(c.status) ? c.congelados : null); }
 
 function reservarNumero(c) {
   B.transacao(() => {
@@ -159,8 +174,8 @@ async function emitir(o, tipo, contratoId, docx, signatarios, dados, u) {
   B.transacao(() => {
     B.rodar(`INSERT INTO emissoes(id,tipo,ref,contrato,revisao,criada,status,sha_docx,sha_pdf,signatarios) VALUES(?,?,?,?,?,?,'pronta',?,?,?)`, id, tipo, o.id, contratoId, revisao, agora(), sha256(docx), sha256(pdf), JSON.stringify(signatarios));
     Object.assign(o, dados, { status: 'aprovado', revisao, aprovadoEm: agora(), aprovadoPor: u }); delete o.erroEnvio;
-    tipo === 'contrato' ? B.salvarContrato(o) : B.salvarAditivo(o);
-    anotar(contratoId, o.id, u, `${tipo === 'contrato' ? 'Contrato aprovado' : 'Aditivo aprovado'} com o número ${o.numero}${revisao > 1 ? `, revisão ${revisao}` : ''}.`);
+    guardar(o);
+    anotar(contratoId, o.id, u, `${NOME[tipo]} aprovado com o número ${o.numero}${revisao > 1 ? `, revisão ${revisao}` : ''}.`);
   });
 }
 export async function aprovar(id, versao, u) {
@@ -174,11 +189,11 @@ export async function aprovar(id, versao, u) {
 }
 
 // ---------- assinatura ----------
-const obter = ref => B.contrato(ref) || B.aditivo(ref), guardar = o => o.contratoId ? B.salvarAditivo(o) : B.salvarContrato(o);
+const obter = ref => B.contrato(ref) || B.termo(ref), guardar = o => o.classe ? B.salvarTermo(o) : B.salvarContrato(o);
 export async function enviarAssinatura(ref, u) {
   const o = obter(ref); exigir(o, 'aprovado');
   const e = B.emissaoAtual(ref), contratoId = o.contratoId || o.id, pdf = lerIntegro(`emissoes/${e.id}.pdf`, e.sha_pdf);
-  const sg = JSON.parse(e.signatarios), titulo = `${o.contratoId ? 'Aditivo' : 'Contrato'} ${o.numero}, Mallora`;
+  const sg = JSON.parse(e.signatarios), titulo = `${NOME[o.classe || 'contrato']} ${o.numero}, Mallora`;
   let r;
   try { r = await provedor.enviar({ titulo, pdf, signatarios: sg, mensagem: 'Segue o documento para leitura e assinatura eletrônica. Mallora Tecnologia Ltda.' }); }
   catch (x) { // sem reenvio automático: após falha de rede, o documento pode ter chegado ao serviço
@@ -215,10 +230,12 @@ function concluir(o, e, data, quem, url) {
   o.status = e.tipo === 'contrato' ? 'vigor' : 'assinado'; o.assinadoEm = data; delete o.recusa;
   if (e.tipo === 'contrato') o.mensalidades = [{ desc: 'Mensalidade', valor: Motor.lerMoeda(o.congelados.mensalidade) || 0, base: data }];
   guardar(o); anotar(e.contrato, o.id, quem, `Assinado por todos em ${br(data)}. Via assinada arquivada.`);
-  if (e.tipo === 'aditivo') {
-    const c = B.contrato(o.contratoId), T = TIPOS[o.tipo];
-    if (T.aplicar) { T.aplicar(c, o.valores); B.salvarContrato(c); }
-    anotar(c.id, c.id, quem, `Aditivo ${o.numero} assinado em ${br(data)}: ${T.nome}.`);
+  const c = o.classe && contratoDe(o), T = o.classe && TIPOS[o.tipo];
+  if (c) {
+    if (o.classe === 'distrato' && ['vigor', 'aviso'].includes(c.status)) { // correm daqui os prazos de entrega e eliminação dos dados
+      Object.assign(c, { status: 'distratado', aviso: { por: 'Distrato', recebidoEm: data, dataCancelamento: o.valores.dataFim } }); delete c.prazosFeitos; B.salvarContrato(c);
+    } else if (T.aplicar) { T.aplicar(c, o.valores); B.salvarContrato(c); }
+    anotar(c.id, c.id, quem, o.classe === 'distrato' ? `Distrato ${o.numero} assinado em ${br(data)}. O contrato produz efeitos até ${br(o.valores.dataFim)}.` : `Aditivo ${o.numero} assinado em ${br(data)}: ${T.nome}.`);
   }
   avisarEscritorio({ contrato: e.contrato, assunto: `Assinado: ${o.numero}`, texto: `${o.numero} foi assinado por todos em ${br(data)}. A via assinada está arquivada:\n${url}` });
 }
@@ -240,7 +257,7 @@ async function recolher(o) { // retira o documento do serviço; se a última ass
 }
 export async function alterar(ref, u) {
   let o = obter(ref); exigir(o, 'aprovado', 'assinatura', 'recusado'); await recolher(o); o = obter(ref);
-  o.status = o.contratoId ? 'minuta' : 'conferencia'; delete o.erroEnvio; delete o.recusa; guardar(o);
+  o.status = o.classe ? 'minuta' : 'conferencia'; delete o.erroEnvio; delete o.recusa; guardar(o);
   anotar(o.contratoId || o.id, ref, u, 'Documento retirado da assinatura para alteração. O número é mantido.');
 }
 export async function cancelar(ref, motivo, u) {
@@ -250,7 +267,7 @@ export async function cancelar(ref, motivo, u) {
 }
 
 // ---------- vigência ----------
-export function mudarContato(id, email, u) { const c = B.contrato(id); exigir(c, 'vigor', 'aviso'); if (!emailOk(email)) throw new Aviso('E-mail inválido.'); c.contato = email; B.salvarContrato(c); anotar(id, id, u, `E-mail de comunicações do contratante alterado para ${email}.`); }
+export function mudarContato(id, email, u) { const c = B.contrato(id); exigir(c, 'vigor', 'aviso', 'distratado'); if (!emailOk(email)) throw new Aviso('E-mail inválido.'); c.contato = email; B.salvarContrato(c); anotar(id, id, u, `E-mail de comunicações do contratante alterado para ${email}.`); }
 export function calcularReajuste(c, indice, percentual) {
   const x = c.mensalidades?.[indice], n = typeof percentual === 'number' ? percentual : Number(String(percentual).replace(',', '.'));
   if (!x || !Number.isFinite(n) || n <= -50 || n >= 100) throw new Aviso('Informe o percentual, por exemplo 4,83.');
@@ -274,43 +291,70 @@ export function avisoPrevio(id, { por, data }, u) {
 }
 export function retirarAviso(id, u) { const c = B.contrato(id); exigir(c, 'aviso'); c.status = 'vigor'; delete c.aviso; delete c.prazosFeitos; B.salvarContrato(c); anotar(id, id, u, 'Aviso prévio retirado.'); }
 export function prazoFeito(id, prazo, data, u, prazos) {
-  const c = B.contrato(id); exigir(c, 'aviso'); const x = prazos(c).find(p => p.id === prazo && !p.feito); if (!x) throw new Aviso('Prazo não encontrado.', 404);
+  const c = B.contrato(id); exigir(c, 'aviso', 'distratado'); const x = prazos(c).find(p => p.id === prazo && !p.feito); if (!x) throw new Aviso('Prazo não encontrado.', 404);
   if (!dataValida(data) || data > hoje()) throw new Aviso('A data é inválida ou futura.');
   const feitos = c.prazosFeitos ||= {};
   if (prazo === 'elim' && !feitos.copia) throw new Aviso('Registre antes a entrega da cópia: os dados não podem ser eliminados sem ela (item 10.3 do contrato padrão).');
   feitos[prazo] = data; B.salvarContrato(c); anotar(id, id, u, `${x.t}: feito em ${br(data)}.`);
 }
-export function encerrar(id, u, prazos) { const c = B.contrato(id); exigir(c, 'aviso'); if (prazos(c).some(x => !x.feito)) throw new Aviso('Conclua antes todos os prazos do encerramento.'); c.status = 'encerrado'; c.encerradoEm = c.aviso.dataCancelamento; B.salvarContrato(c); anotar(id, id, u, `Contrato encerrado com efeito em ${br(c.encerradoEm)}.`); }
+export function encerrar(id, u, prazos) { const c = B.contrato(id); exigir(c, 'aviso', 'distratado'); if (prazos(c).some(x => !x.feito)) throw new Aviso('Conclua antes todos os prazos do encerramento.'); c.status = 'encerrado'; c.encerradoEm = c.aviso.dataCancelamento; B.salvarContrato(c); anotar(id, id, u, `Contrato encerrado com efeito em ${br(c.encerradoEm)}.`); }
 
-// ---------- aditivos ----------
-export function criarAditivo(contratoId, tipo, u) {
-  const c = B.contrato(contratoId); exigir(c, 'vigor'); if (!Object.hasOwn(TIPOS, tipo)) throw new Aviso('Finalidade desconhecida.');
-  if (tipo === 'delivery' && B.aditivosDe(c.id).some(a => a.tipo === 'delivery' && a.status !== 'cancelado')) throw new Aviso('Já existe aditivo de Delivery neste contrato.');
-  const a = { id: novoId(), contratoId, tipo, status: 'minuta', valores: Object.fromEntries(TIPOS[tipo].campos.filter(k => k.padrao).map(k => [k.id, k.padrao])), revisao: 0, criadoEm: agora() };
-  B.salvarAditivo(a); anotar(c.id, a.id, u, 'Minuta de aditivo criada.'); return a;
+// ---------- aditivos e distratos ----------
+export function criarTermo({ tipo, contratoId }, u) {
+  if (!Object.hasOwn(TIPOS, tipo)) throw new Aviso('Finalidade desconhecida.');
+  const T = TIPOS[tipo], c = contratoId ? B.contrato(contratoId) : null; if (contratoId || c) exigir(c, ...(T.classe === 'distrato' ? ['vigor', 'aviso'] : ['vigor']));
+  if (!c && !T.avulso) throw new Aviso('Esta finalidade depende de um contrato cadastrado no sistema.');
+  if (c && ['delivery', 'distrato'].includes(tipo) && B.termosDe(c.id).some(a => a.tipo === tipo && a.status !== 'cancelado')) throw new Aviso(tipo === 'distrato' ? 'Já existe distrato para este contrato.' : 'Já existe aditivo de Delivery neste contrato.');
+  const m = ultimos()[0]; if (!m) throw new Aviso('Cadastre primeiro um modelo, que fornece o papel timbrado.');
+  const a = { id: novoId(), classe: T.classe, contratoId: c?.id || null, modeloId: c ? null : m.id, tipo, status: 'minuta', valores: {}, revisao: 0, criadoEm: agora() };
+  for (const k of camposDe(a)) if (k.padrao) a.valores[k.id] = k.padrao;
+  B.salvarTermo(a); anotar(a.contratoId || a.id, a.id, u, `Minuta de ${T.classe} ${c ? `vinculada ao contrato ${c.numero}` : 'avulsa'} criada.`);
+  if (c) anotar(c.id, c.id, u, `Minuta de ${T.classe} criada: ${T.nome}.`);
+  return a;
 }
-export function editarAditivo(id, { valores, texto, textoManual }) {
-  const a = B.aditivo(id); exigir(a, 'minuta');
-  for (const k of TIPOS[a.tipo].campos) if (valores && k.id in valores) a.valores[k.id] = String(valores[k.id]).trim().slice(0, 8000);
+export function editarTermo(id, { valores, texto, textoManual }) {
+  const a = B.termo(id); exigir(a, 'minuta');
+  for (const k of camposDe(a)) if (valores && k.id in valores) {
+    let v = String(valores[k.id]).trim().slice(0, 8000); if (!k.area) v = v.replace(/\s+/g, ' ');
+    if (k.tipo === 'cpf' && cpfOk(v)) v = cpfFmt(v); if (k.tipo === 'doc') v = cnpjOk(v) ? cnpjFmt(v) : cpfOk(v) ? cpfFmt(v) : v;
+    a.valores[k.id] = v;
+  }
   if (textoManual !== undefined) { a.textoManual = !!textoManual; a.texto = a.textoManual ? String(texto || '').slice(0, 40000) : null; }
-  return B.salvarAditivo(a);
+  return B.salvarTermo(a);
 }
-export function excluirAditivo(id) { const a = B.aditivo(id); exigir(a, 'minuta'); if (a.numero) throw new Aviso('Aditivo numerado não pode ser excluído, apenas cancelado.', 409); B.transacao(() => { B.rodar('DELETE FROM eventos WHERE ref=?', id); B.rodar('DELETE FROM aditivos WHERE id=?', id); }); }
-export function pendenciasAditivo(a, c) {
-  const p = [];
-  for (const k of TIPOS[a.tipo].campos) { const v = a.valores[k.id]; if (!v) p.push({ campo: k.id, texto: `Falta: ${k.rotulo}` }); else if (k.tipo === 'dinheiro' || k.tipo === 'data') { const e = erroDe(k, v); if (e) p.push({ campo: k.id, texto: `${k.rotulo}: ${e}` }); } }
-  if (!p.length && /\[[^\]]+\]/.test(textoAditivo(a, c))) p.push({ texto: 'Ainda há trecho entre colchetes no texto do aditivo.' });
-  return [...p, ...errosSignatarios(signatariosAditivo(c))];
+export function excluirTermo(id) {
+  const a = B.termo(id); exigir(a, 'minuta'); if (a.numero) throw new Aviso('Documento numerado não pode ser excluído, apenas cancelado.', 409);
+  B.transacao(() => { B.rodar('DELETE FROM eventos WHERE ref=?', id); B.rodar('DELETE FROM termos WHERE id=?', id); });
 }
-export async function aprovarAditivo(id, versao, u) {
-  const a = B.aditivo(id); exigir(a, 'minuta'); const c = B.contrato(a.contratoId);
-  if (c.status !== 'vigor') throw new Aviso('O contrato não está em vigor.', 409);
-  if (versao && versao !== a.atualizadoEm) throw new Aviso('O aditivo foi alterado depois que esta página foi aberta. Confira novamente antes de aprovar.', 409);
-  const p = pendenciasAditivo(a, c); if (p.length) throw new Aviso(p.map(x => x.texto).slice(0, 5).join('; ') + '.');
-  const outro = B.aditivosDe(c.id).find(x => ['aprovado', 'assinatura', 'recusado'].includes(x.status)); if (outro) throw new Aviso(`O aditivo ${outro.numero} ainda aguarda assinatura. Conclua-o ou cancele-o antes, pois o texto deste parte da mensalidade atual.`, 409);
-  a.texto = textoAditivo(a, c); a.textoManual = !!a.textoManual;
-  if (!a.numero) { a.ordem = Math.max(0, ...B.aditivosDe(c.id).map(x => x.ordem || 0)) + 1; a.numero = `${c.numero}/A${String(a.ordem).padStart(2, '0')}`; B.salvarAditivo(a); }
-  await emitir(a, 'aditivo', c.id, await montarAditivo(a, c), signatariosAditivo(c), {}, u);
+export function pendenciasTermo(a) {
+  const p = [], v = a.valores, c = contratoDe(a);
+  for (const k of camposDe(a)) {
+    if (!exigido(k, v)) continue;
+    if (!v[k.id]) p.push({ campo: k.id, texto: `Falta: ${k.rotulo}` }); else { const e = erroDe(k, v[k.id]) || (k.opcoes && !k.opcoes.includes(v[k.id]) ? 'escolha uma das opções.' : ''); if (e) p.push({ campo: k.id, texto: `${k.rotulo}: ${e}` }); }
+  }
+  if (a.classe === 'distrato' && c && dataValida(v.dataFim) && v.dataFim < hoje()) p.push({ campo: 'dataFim', texto: 'O término não pode ser anterior a hoje: dele correm os prazos de entrega e eliminação dos dados' });
+  if (!c && !partesTermo(a, c).repMallora) p.push({ texto: 'Cadastre em Ajustes o representante da Mallora' });
+  if (!p.length && /\[[^\]]+\]/.test(textoTermo(a, c))) p.push({ texto: 'Ainda há trecho entre colchetes no texto' });
+  return [...p, ...errosSignatarios(signatariosTermo(a, c))];
+}
+function numerarTermo(a, c) {
+  const L = a.classe === 'distrato' ? 'D' : 'A';
+  if (c) { a.ordem = Math.max(0, ...B.termosDe(c.id).filter(x => x.classe === a.classe).map(x => x.ordem || 0)) + 1; a.numero = `${c.numero}/${L}${String(a.ordem).padStart(2, '0')}`; return B.salvarTermo(a); }
+  B.transacao(() => { // avulsos têm sequência própria, sem consumir números de contrato
+    const n = numeracao(), ano = +hoje().slice(0, 4), chave = (L === 'D' ? 200000 : 100000) + (n.reinicia && n.ano ? ano : 0), seq = (B.um('SELECT ultimo FROM numeradores WHERE ano=?', chave)?.ultimo || 0) + 1;
+    B.rodar('INSERT INTO numeradores VALUES(?,?) ON CONFLICT(ano) DO UPDATE SET ultimo=excluded.ultimo', chave, seq);
+    a.numero = montarNumero({ ...n, prefixo: [n.prefixo, L].filter(Boolean).join(n.separador) }, ano, seq); B.salvarTermo(a);
+  });
+}
+export async function aprovarTermo(id, versao, u) {
+  const a = B.termo(id); exigir(a, 'minuta'); const c = contratoDe(a);
+  if (c && !(a.classe === 'distrato' ? ['vigor', 'aviso'] : ['vigor']).includes(c.status)) throw new Aviso('O contrato não está em vigor.', 409);
+  if (versao && versao !== a.atualizadoEm) throw new Aviso('O documento foi alterado depois que esta página foi aberta. Confira novamente antes de aprovar.', 409);
+  const p = pendenciasTermo(a); if (p.length) throw new Aviso(p.map(x => x.texto).slice(0, 5).join('; ') + '.');
+  const outro = c && B.termosDe(c.id).find(x => ['aprovado', 'assinatura', 'recusado'].includes(x.status)); if (outro) throw new Aviso(`O ${outro.classe} ${outro.numero} ainda aguarda assinatura. Conclua-o ou cancele-o antes, pois um termo pode modificar o outro.`, 409);
+  a.texto = textoTermo(a, c); a.textoManual = !!a.textoManual;
+  if (!a.numero) numerarTermo(a, c);
+  await emitir(a, a.classe, a.contratoId || a.id, await montarTermo(a), signatariosTermo(a, c), {}, u);
   return enviarAssinatura(a.id, u);
 }
-export { totalMensal, TIPOS };
+export { totalMensal, TIPOS, camposDe };

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import JSZip from 'jszip';
 import path from 'node:path';
 import { cliente, docx, LINHAS_MODELO, pacote, pasta } from './apoio.js';
 const PORTA = 43117; Object.assign(process.env, { PORT: String(PORTA), ADMIN_EMAIL: 'dono@mallora.example', ADMIN_SENHA: 'senha-de-teste-123' });
@@ -53,12 +54,12 @@ await test('ciclo completo: formulário, aprovação, assinatura e arquivo', asy
   assert.throws(() => B.rodar("UPDATE eventos SET texto='x'"), /histórico/);
 });
 await test('aditivo de preço altera a mensalidade só depois de assinado', async () => {
-  const a = ok(await dono(`/api/contratos/${id}/aditivos`, 'POST', { tipo: 'preco' })).id;
-  assert.equal((await dono(`/api/aditivos/${a}/aprovar`, 'POST')).st, 400);
-  assert.match(ok(await dono('/api/aditivos/' + a, 'PUT', { valores: { nova: '250,00', vigencia: H } })).texto, /R\$ 250,00 \(duzentos e cinquenta reais\)/);
-  ok(await dono(`/api/aditivos/${a}/aprovar`, 'POST')); assert.equal((await ver(id)).total, 180);
-  assert.equal((await ver(a, 'aditivos')).numero, `MLR-${ano}-0001/A01`);
-  await assinarTodos(a, 'aditivos'); assert.equal((await ver(id)).total, 250);
+  const a = ok(await dono('/api/termos', 'POST', { tipo: 'preco', contratoId: id })).id;
+  assert.equal((await dono(`/api/termos/${a}/aprovar`, 'POST')).st, 400);
+  assert.match(ok(await dono('/api/termos/' + a, 'PUT', { valores: { nova: '250,00', vigencia: H } })).texto, /R\$ 250,00 \(duzentos e cinquenta reais\)/);
+  ok(await dono(`/api/termos/${a}/aprovar`, 'POST')); assert.equal((await ver(id)).total, 180);
+  assert.equal((await ver(a, 'termos')).numero, `MLR-${ano}-0001/A01`);
+  await assinarTodos(a, 'termos'); assert.equal((await ver(id)).total, 250);
 });
 await test('recusa, nova revisão com o mesmo número, e troca de modelo sem afetar o já emitido', async () => {
   const x = await novo('Dois'); ok(await dono(`/api/contratos/${x}/aprovar`, 'POST')); let c = await ver(x); assert.equal(c.numero, `MLR-${ano}-0002`);
@@ -88,6 +89,36 @@ await test('reajuste só no aniversário, avisos sem repetição e encerramento 
   const f = p => dono(`/api/contratos/${id}/prazos/${p}`, 'POST', { data: H });
   assert.equal((await f('elim')).st, 400, 'não elimina dados antes da cópia'); assert.equal((await dono(`/api/contratos/${id}/encerrar`, 'POST')).st, 400);
   for (const p of ['fim', 'copia', 'avisoElim', 'elim', 'decl']) ok(await f(p)); ok(await dono(`/api/contratos/${id}/encerrar`, 'POST')); assert.equal((await ver(id)).status, 'encerrado');
+});
+const marcaNoWord = async e => { const z = await JSZip.loadAsync((await dono(`/api/emissoes/${e.id}/word`)).b), n = Object.keys(z.files).filter(f => /^word\/footer\d*\.xml$/.test(f)); assert.ok(n.length); for (const f of n) assert.match(await z.file(f).async('string'), /rIdMarcaMallora/); assert.ok(z.file('word/media/marca-mallora.png')); return (await z.file('word/document.xml').async('string')).replace(/<[^>]+>/g, ''); };
+await test('distrato vinculado: só a assinatura encerra o contrato e abre os prazos', async () => {
+  const x = await novo('Distrato'); assert.equal((await dono('/api/termos', 'POST', { tipo: 'distrato', contratoId: x })).st, 409, 'exige contrato em vigor');
+  ok(await dono(`/api/contratos/${x}/aprovar`, 'POST')); await assinarTodos(x); const n = (await ver(x)).numero; await marcaNoWord((await ver(x)).emissoes[0]);
+  const d = ok(await equipe('/api/termos', 'POST', { tipo: 'distrato', contratoId: x })).id; assert.equal((await dono('/api/termos', 'POST', { tipo: 'distrato', contratoId: x })).st, 400);
+  ok(await dono('/api/termos/' + d, 'PUT', { valores: { dataFim: U.somaDias(H, -1), saldo: '100,00' } })); assert.deepEqual((await ver(d, 'termos')).pendencias.map(p => p.campo), ['devedor', 'pagamento', 'dataFim']);
+  const fim = U.somaDias(H, 5); ok(await dono('/api/termos/' + d, 'PUT', { valores: { dataFim: fim, devedor: 'CONTRATANTE', pagamento: 'PIX' } }));
+  assert.equal((await equipe(`/api/termos/${d}/aprovar`, 'POST')).st, 403);
+  const ad = ok(await dono('/api/termos', 'POST', { tipo: 'livre', contratoId: x })).id; ok(await dono('/api/termos/' + ad, 'PUT', { valores: { assunto: 'a', conteudo: 'b' } }));
+  ok(await dono(`/api/termos/${d}/aprovar`, 'POST')); assert.equal((await dono(`/api/termos/${ad}/aprovar`, 'POST')).st, 409, 'um termo por vez'); assert.equal((await ver(x)).status, 'vigor');
+  let t = await ver(d, 'termos'); assert.equal(t.numero, `${n}/D01`); assert.match(await marcaNoWord(t.emissoes[0]), /CONTRATANTE paga R\$ 100,00 \(cem reais\), PIX/);
+  await assinarTodos(d, 'termos'); const c = await ver(x); assert.equal(c.status, 'distratado'); assert.equal(c.aviso.dataCancelamento, fim); assert.equal(c.prazos.find(p => p.id === 'fim').data, fim);
+  assert.equal((await dono(`/api/contratos/${x}/aviso`, 'DELETE')).st, 409); assert.equal((await dono('/api/termos', 'POST', { tipo: 'livre', contratoId: x })).st, 409);
+});
+await test('avulsos: numeração própria, sem depender de contrato', async () => {
+  assert.equal((await dono('/api/termos', 'POST', { tipo: 'preco' })).st, 400);
+  const parte = { parteNome: 'José Exemplo', parteDoc: '52998224725', parteEmail: 'jose@exemplo.example', contratoData: '2025-03-10', contratoObjeto: 'consultoria' };
+  const d = ok(await dono('/api/termos', 'POST', { tipo: 'distrato' })).id; ok(await dono('/api/termos/' + d, 'PUT', { valores: { ...parte, dataFim: H } })); let t = await ver(d, 'termos'); assert.deepEqual(t.pendencias, []); assert.equal(t.contrato, null);
+  assert.equal((await dono(`/api/documentos/${d}/previa`)).b.subarray(0, 4).toString(), '%PDF');
+  ok(await dono(`/api/termos/${d}/aprovar`, 'POST')); t = await ver(d, 'termos'); assert.equal(t.numero, `MLR-D-${ano}-0001`); const w = await marcaNoWord(t.emissoes[0]); assert.match(w, /José Exemplo, inscrito\(a\) no CPF sob o nº 529\.982\.247-25, doravante CONTRATANTE/); assert.match(w, /contrato de consultoria, firmado em 10 de março de 2025|contrato de consultoria, firmado em 10\/03\/2025/);
+  await assinarTodos(d, 'termos'); assert.equal((await ver(d, 'termos')).status, 'assinado');
+  const a = ok(await dono('/api/termos', 'POST', { tipo: 'livre' })).id; ok(await dono('/api/termos/' + a, 'PUT', { valores: { ...parte, parteDoc: '11222333000181', assunto: 'x', conteudo: 'y' } })); assert.deepEqual((await ver(a, 'termos')).pendencias.map(p => p.campo).filter(Boolean), ['parteRep', 'parteCpfRep']);
+  ok(await dono('/api/termos/' + a, 'PUT', { valores: { parteRep: 'Rita Exemplo', parteCpfRep: '52998224725' } })); ok(await dono(`/api/termos/${a}/aprovar`, 'POST')); assert.equal((await ver(a, 'termos')).numero, `MLR-A-${ano}-0001`);
+  assert.equal(ok(await dono('/api/termos')).length, 5); assert.equal((await dono('/api/termos/' + a, 'DELETE')).st, 409);
+});
+await test('textos dos termos: só o aprovador edita e o erro de campo é recusado', async () => {
+  assert.equal((await equipe('/api/textos', 'PUT', { chave: 'livre', texto: 'x' })).st, 403);
+  for (const texto of ['', '{{nada}}', '{{se conteudo}}aberto', '{{fim}}']) assert.equal((await dono('/api/textos', 'PUT', { chave: 'livre', texto })).st, 400);
+  ok(await dono('/api/textos', 'PUT', { chave: 'livre', texto: '1.1. Novo: {{conteudo}}' })); assert.equal(ok(await dono('/api/textos')).find(t => t.chave === 'livre').texto, '1.1. Novo: {{conteudo}}');
 });
 await test('arquivo adulterado é recusado e a cópia de segurança é gerada', async () => {
   const e = (await ver(id)).emissoes[0]; fs.appendFileSync(path.join(pasta, `emissoes/${e.id}.pdf`), 'x'); assert.equal((await dono(`/api/emissoes/${e.id}/pdf`)).st, 500);

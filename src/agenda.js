@@ -27,7 +27,7 @@ export function avisosDoDia(h = hoje()) {
     if (c.status === 'cliente' && c.tokenExpira < h) avisarEscritorio({ contrato: c.id, chave: `venceu:${c.token.slice(0, 12)}`, assunto: `Formulário vencido: ${nomeDe(c)}`, texto: `O cliente não preencheu o formulário até ${br(c.tokenExpira)}.\n${url}` });
   }
   for (const e of B.todos("SELECT * FROM emissoes WHERE status='enviada'")) {
-    const o = B.contrato(e.ref) || B.aditivo(e.ref), dias = diasEntre(dia(o.enviadoEm || e.criada), h);
+    const o = B.contrato(e.ref) || B.termo(e.ref), dias = diasEntre(dia(o.enviadoEm || e.criada), h);
     if (dias >= 7) avisarEscritorio({ contrato: e.contrato, chave: `assinatura:${e.id}:${Math.floor(dias / 7)}`, assunto: `Assinatura pendente há ${dias} dias: ${o.numero}`, texto: `${o.numero} foi enviado para assinatura há ${dias} dias e ainda não foi assinado por todos.\n${config.url}/#${e.tipo === 'contrato' ? 'c' : 'a'}-${o.id}` });
   }
 }

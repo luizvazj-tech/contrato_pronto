@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import * as Motor from './motor.js';
-import { arquivo, gravarArquivo, modelo, modelos, rodar, transacao } from './banco.js';
+import { conferirTexto } from './termos.js';
+import { arquivo, gravarAjuste, gravarArquivo, lerAjuste, modelo, modelos, rodar, transacao } from './banco.js';
 import { agora, Aviso, novoId } from './util.js';
 const cache = new Map();
 export async function carregar(id) {
@@ -23,6 +24,7 @@ export async function importarPacote(texto) {
   if (!p?.modelo?.campos || !p.modelo.marcas || !p.docx) throw new Aviso('O arquivo não é um pacote de modelo.');
   const bytes = Buffer.from(p.docx, 'base64'), { partes } = await Motor.abrir(bytes);
   if (Motor.localizar(partes).length !== p.modelo.marcas.length) throw new Aviso('O documento e a lista de campos do pacote não correspondem.');
+  if (p.textos) { const t = Object.fromEntries(Object.entries(p.textos).map(([k, v]) => [k, conferirTexto(k, v)])); gravarAjuste('textos', { ...t, ...lerAjuste('textos') }); } // não substitui o que já foi editado na tela
   const vs = modelos().filter(m => m.familia === p.modelo.familia);
   return guardar({ ...p.modelo, id: novoId(), versao: Math.max(0, ...vs.map(v => v.versao)) + 1, criadoEm: agora() }, bytes);
 }
